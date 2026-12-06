@@ -2,7 +2,7 @@
 
 Self-hosted панель учёта VPN-инфраструктуры: серверы, домены, сертификаты, провайдеры, платежи, мониторинг.
 
-**Стек:** Node.js 22 + SQLite (встроенный) + vanilla JS. Нет npm install, нет сборки — один `docker compose up`.
+**Стек:** Node.js 22.13+ + встроенная SQLite + vanilla JS. Для сборки образа не требуется установка npm-зависимостей.
 
 ---
 
@@ -26,8 +26,14 @@ Self-hosted панель учёта VPN-инфраструктуры: серве
 
     git clone https://github.com/wolwip/vpnpanel.git /opt/vpnpanel
     cd /opt/vpnpanel
-    nano docker-compose.yml
-    docker compose up -d
+    docker compose build vpnpanel
+    IFS= read -rsp 'Пароль администратора (от 15 символов): ' vpnpanel_password; printf '\n'
+    printf '%s' "$vpnpanel_password" | docker compose run --rm --no-deps -T --entrypoint node vpnpanel server.js --init-password
+    unset vpnpanel_password
+    docker compose up -d --no-build
+
+Для параметров развёртывания можно создать .env с правами 600. Панель публикует порт только на 127.0.0.1.
+Для доступа с другого компьютера используйте HTTPS через обратный прокси или SSH-туннель.
 
 ---
 
@@ -35,15 +41,15 @@ Self-hosted панель учёта VPN-инфраструктуры: серве
 
 | Переменная | По умолчанию | Описание |
 |---|---|---|
-| `ADMIN_PASSWORD` | `changeme` | Пароль при первом запуске |
+| `APP_PORT` | `3000` | Порт на хосте Docker |
 | `DATA_DIR` | `/app/data` | Путь к данным |
-| `MONITOR_INTERVAL` | `5` | Интервал мониторинга (минуты) |
+| `MONITOR_INTERVAL` | `10` | Интервал мониторинга в Compose (минуты) |
 | `MONITOR_TIMEOUT` | `3000` | Таймаут TCP-проверки (мс) |
 | `TG_TOKEN` | — | Токен Telegram-бота |
 | `TG_CHAT` | — | Chat ID для уведомлений |
 
-> Пароль задаётся только **один раз** при первом запуске (сохраняется в `data/password.txt`).
-> При повторных запусках `ADMIN_PASSWORD` игнорируется — меняйте через Настройки.
+Пароль инициализируется через стандартный ввод. Файл `data/password.txt` хранит хэш.
+Смена пароля через настройки завершает все ранее открытые сеансы.
 
 ---
 
@@ -99,15 +105,17 @@ Caddy автоматически получит Let's Encrypt сертифика
 
 ## 💾 Бэкап и восстановление
 
-Бэкап (все данные в папке data/):
+Команда создаёт согласованный снимок работающей базы и проверяет его перед сохранением:
 
-    tar -czf vpnpanel-backup.tar.gz /opt/vpnpanel/data
+    bash /opt/vpnpanel/backup.sh /root/backups vpnpanel
 
 Восстановление на новом сервере:
 
     git clone https://github.com/wolwip/vpnpanel.git /opt/vpnpanel
-    tar -xzf vpnpanel-backup.tar.gz -C /
-    cd /opt/vpnpanel && docker compose up -d
+    tar -xzf /путь/к/резервной-копии.tar.gz -C /opt/vpnpanel
+    cd /opt/vpnpanel && docker compose up -d --build
+
+Архив содержит ключ шифрования паролей VPN-панелей. Храните архив с ограниченным доступом.
 
 ---
 
@@ -129,4 +137,5 @@ Caddy автоматически получит Let's Encrypt сертифика
     ├── docker-compose.yml
     └── data/               # Создаётся автоматически
         ├── vpnpanel.sqlite     # База данных
+        ├── .panel-key          # Ключ шифрования паролей VPN-панелей
         └── password.txt        # Хэш пароля

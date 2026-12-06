@@ -3,12 +3,15 @@ services:
     build: .
     container_name: vpnpanel
     ports:
-      - "127.0.0.1:3000:3000"
-    env_file: .env
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
     environment:
+      ADMIN_PASSWORD: ""
       DATA_DIR: "/app/data"
-      MONITOR_INTERVAL: "10"
-      MONITOR_TIMEOUT: "3000"
+      MONITOR_INTERVAL: "${MONITOR_INTERVAL:-10}"
+      MONITOR_TIMEOUT: "${MONITOR_TIMEOUT:-3000}"
     volumes:
       - ./data:/app/data
     restart: unless-stopped

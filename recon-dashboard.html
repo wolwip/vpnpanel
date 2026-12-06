@@ -152,25 +152,20 @@ tr:last-child td{border-bottom:none}
 'use strict';
 // ── конфиг ────────────────────────────────────────────────────────────────
 // В vpnpanel apiBase='' → тот же origin, эндпоинты /api/recon/*.
-// Открыт как файл или бэкенд недоступен → автоматически mock-режим.
+// Демо-данные доступны при открытии локального файла.
 const CFG = { apiBase: '' };
-let MOCK = location.protocol === 'file:';
+const MOCK = location.protocol === 'file:';
 
 const $ = (s, r=document)=>r.querySelector(s);
 const state = { view:'overview' };
 
-// ── API с авто-фолбэком в mock ──────────────────────────────────────────────
+// ── API ────────────────────────────────────────────────────────────────────
 async function api(path, opts){
   if (MOCK) return mock(path, opts);
-  try{
-    const r = await fetch(CFG.apiBase + path, {credentials:'same-origin', headers:{'Content-Type':'application/json'}, ...opts});
-    if (r.status === 401){ toast('Нужна авторизация в панели','err'); throw new Error('401'); }
-    if (!r.ok) throw new Error('HTTP '+r.status);
-    return await r.json();
-  }catch(e){
-    if (!MOCK){ MOCK = true; setSrc(); toast('Бэкенд недоступен — демо-данные','info'); return mock(path, opts); }
-    throw e;
-  }
+  const r = await fetch(CFG.apiBase + path, {credentials:'same-origin', headers:{'Content-Type':'application/json'}, ...opts});
+  if (r.status === 401){ toast('Войдите в основную панель и обновите страницу','err'); throw new Error('Нужна авторизация'); }
+  if (!r.ok) throw new Error('HTTP '+r.status);
+  return await r.json();
 }
 function setSrc(){ const el=$('#src'); el.textContent = MOCK?'MOCK':'LIVE'; el.className='src '+(MOCK?'mock':'live'); }
 
@@ -350,7 +345,7 @@ function mock(path, opts){
   const seg = path.split('/').filter(Boolean); // api recon ...
   if(path==='/api/recon/overview') return Promise.resolve(M.overview());
   const id = +seg[2];
-  if(seg[4]==='timeline') return Promise.resolve(M.timeline(id));
+  if(seg[3]==='timeline') return Promise.resolve(M.timeline(id));
   if(seg[3]==='scan' && opts?.method==='POST') return Promise.resolve(M.scan(id));
   return Promise.resolve(M.detail(id));
 }

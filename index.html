@@ -467,9 +467,23 @@ input:checked + .theme-slider:before { transform:translateX(16px); background:#f
       <div class="form-row"><label>Заметка</label><textarea class="form-input" id="f-note" placeholder="Протокол, конфиг, ссылки..."></textarea></div>
       <div id="f-vpn-fields" style="display:none">
         <div class="section-title">Панель управления</div>
-        <div class="form-row"><label>Сервер (привязка)</label>
+        <div class="form-row"><label for="f-linked-server">Сервер (привязка)</label>
           <select class="form-input" id="f-linked-server"><option value="">— не привязан —</option></select>
         </div>
+        <details class="form-row" id="f-new-server">
+          <summary class="btn btn-secondary btn-sm">+ Добавить сервер</summary>
+          <form id="f-new-server-form" onsubmit="addLinkedServer(event)" style="margin-top:12px">
+            <div class="form-grid">
+              <div class="form-row"><label for="f-new-server-name">Название сервера</label>
+                <input class="form-input" id="f-new-server-name" required>
+              </div>
+              <div class="form-row"><label for="f-new-server-ip">IP-адрес</label>
+                <input class="form-input" id="f-new-server-ip" required placeholder="1.2.3.4" spellcheck="false">
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Добавить и выбрать</button>
+          </form>
+        </details>
         <div class="form-row"><label>URL панели</label><input class="form-input" id="f-panel-url" placeholder="https://panel.example.com:2053"></div>
         <div class="form-grid">
           <div class="form-row"><label>Логин</label>
@@ -484,7 +498,7 @@ input:checked + .theme-slider:before { transform:translateX(16px); background:#f
     <div class="modal-footer">
       <button class="btn btn-danger btn-sm" id="f-delete-btn" onclick="deleteAsset()" style="margin-right:auto;display:none">Удалить</button>
       <button class="btn btn-secondary" onclick="closeModal('asset')">Отмена</button>
-      <button class="btn btn-primary" onclick="saveAsset()">Сохранить</button>
+      <button class="btn btn-primary" id="f-save-btn" onclick="saveAsset()">Сохранить</button>
     </div>
   </div>
 </div>
@@ -574,12 +588,18 @@ function applyTheme() {
 
 async function init() {
   applyTheme();
-  const r = await api('/api/auth/check');
-  if (r.ok) showApp();
-  else showLogin();
+  try {
+    const r = await api('/api/auth/check');
+    if (r.ok) await showApp();
+    else showLogin();
+  } catch (e) {
+    showLogin();
+    toast(e.message);
+  }
 }
 
 function showLogin() {
+  ['asset','provider','payment'].forEach(closeModal);
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app-screen').style.display = 'none';
   setTimeout(() => document.getElementById('login-pass').focus(), 100);
@@ -598,9 +618,9 @@ async function doLogin() {
   err.style.display = 'none';
   try {
     const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pass }) });
-    if (r.ok) { showApp(); }
+    if (r.ok) { document.getElementById('login-pass').value = ''; await showApp(); }
     else { err.textContent = r.error || 'Неверный пароль'; err.style.display = 'block'; }
-  } catch { err.textContent = 'Ошибка соединения'; err.style.display = 'block'; }
+  } catch (e) { err.textContent = e.message; err.style.display = 'block'; }
 }
 
 async function doLogout() {
@@ -718,7 +738,7 @@ function renderDashboard() {
     <div class="stat-card"><div class="label">Серверов</div><div class="value" style="color:var(--accent)">${assets.filter(a=>a.type==='server'&&!a.inactive).length}</div></div>
     <div class="stat-card"><div class="label">Недоступно</div><div class="value" style="color:${downCount?'var(--red)':'var(--green)'}">${downCount}</div><div class="sub">мониторинг</div></div>
     <div class="stat-card"><div class="label">Истекает скоро</div><div class="value" style="color:${soonCount?'var(--yellow)':'var(--green)'}">${soonCount}</div><div class="sub">в течение 30 дней</div></div>
-    ${byCurr.map(c=>`<div class="stat-card"><div class="label">Расходы ${c.currency}</div><div class="value" style="font-size:18px">${fmtAmount(c.total,c.currency)}</div><div class="sub">${c.cnt} платежей</div></div>`).join('')}
+    ${byCurr.map(c=>`<div class="stat-card"><div class="label">Расходы ${esc(c.currency)}</div><div class="value" style="font-size:18px">${fmtAmount(c.total,c.currency)}</div><div class="sub">${c.cnt} платежей</div></div>`).join('')}
     ${hasRates ? `
     <div class="stat-card" style="border-color:var(--accent);background:rgba(47,129,247,0.05)">
       <div class="label">Итого за всё время ₽</div>
@@ -743,7 +763,7 @@ function renderDashboard() {
   if (soonCount) {
     html += '<div class="section-title" style="margin-top:16px">⚠️ Скоро истекают</div>';
     for (const s of stats.expiringSoon) {
-      html += `<div class="alert alert-warn" style="margin-bottom:6px"><b>${esc(s.name)}</b> [${s.type}] — ${fmtDate(s.expires_at)}</div>`;
+      html += `<div class="alert alert-warn" style="margin-bottom:6px"><b>${esc(s.name)}</b> [${esc(s.type)}] — ${fmtDate(s.expires_at)}</div>`;
     }
   }
   document.getElementById('alerts-block').innerHTML = html;
@@ -786,7 +806,7 @@ function renderAssets(type) {
       cols = `
         <td><div class="td-name">${esc(a.name)}</div>${a.country?`<div class="td-sub">${esc(a.country)}</div>`:''}</td>
         <td><div style="font-family:monospace;font-size:12px">${esc(a.ip||'—')}</div>${a.domain?`<div class="td-sub">${esc(a.domain)}</div>`:''}</td>
-        <td>${prov?`<a href="${esc(prov.login_url||prov.url||'#')}" target="_blank" style="color:var(--accent);text-decoration:none">${esc(prov.name)}</a>`:'<span style="color:var(--text2)">—</span>'}</td>
+        <td>${prov?`<a href="${webLink(prov.login_url||prov.url||'#')}" target="_blank" style="color:var(--accent);text-decoration:none">${esc(prov.name)}</a>`:'<span style="color:var(--text2)">—</span>'}</td>
         <td>${statusBadge}</td>
         <td>${uptimeBar}</td>
         <td>${exp}</td>
@@ -808,9 +828,9 @@ function renderAssets(type) {
       cols = `
         <td><div class="td-name">${esc(a.name)}</div>${a.note?`<div class="td-sub">${esc(a.note)}</div>`:''}</td>
         <td>${linkedSrv?`<span style="color:var(--accent)">${esc(linkedSrv.name)}</span><div class="td-sub" style="font-family:monospace">${esc(linkedSrv.ip||'')}</div>`:'<span style="color:var(--text2)">—</span>'}</td>
-        <td>${a.panel_url?`<a href="${esc(a.panel_url)}" target="_blank" onclick="copyText('${esc(a.panel_login)}');toast('Логин скопирован')" style="color:var(--accent);text-decoration:none">Открыть →</a>`:'<span style="color:var(--text2)">—</span>'}</td>
-        <td>${a.panel_login?`<span style="font-family:monospace;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:4px" onclick="copyText('${esc(a.panel_login)}')" title="Скопировать логин">📋 ${esc(a.panel_login)}</span>`:'—'}</td>
-        <td>${a.panel_pass?`<span style="display:flex;align-items:center;gap:4px"><span class="pass-hidden" onclick="togglePass(this)" data-pass="${esc(a.panel_pass)}" style="cursor:pointer" title="Показать">••••••</span><span style="cursor:pointer;font-size:14px" onclick="copyText('${esc(a.panel_pass)}');toast('Пароль скопирован')" title="Скопировать пароль">📋</span></span>`:'—'}</td>`;
+        <td>${a.panel_url?`<a href="${webLink(a.panel_url)}" target="_blank" onclick="copyPanelLogin('${a.id}')" style="color:var(--accent);text-decoration:none">Открыть →</a>`:'<span style="color:var(--text2)">—</span>'}</td>
+        <td>${a.panel_login?`<span style="font-family:monospace;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:4px" onclick="copyPanelLogin('${a.id}')" title="Скопировать логин">📋 ${esc(a.panel_login)}</span>`:'—'}</td>
+        <td>${a.has_panel_pass?`<span style="display:flex;align-items:center;gap:4px"><span class="pass-hidden" onclick="togglePass(this,'${a.id}')" style="cursor:pointer" title="Показать">••••••</span><span style="cursor:pointer;font-size:14px" onclick="copyPanelPassword('${a.id}')" title="Скопировать пароль">📋</span></span>`:'—'}</td>`;
     } else {
       cols = `
         <td><div class="td-name">${esc(a.name)}</div>${a.ip?`<div class="td-sub" style="font-family:monospace;font-size:11px">${esc(a.ip)}</div>`:''}</td>
@@ -821,7 +841,7 @@ function renderAssets(type) {
     return `<tr>
       ${cols}
       <td class="td-actions">
-        ${type !== 'vpn' ? `<button class="btn-icon" title="Платежи" onclick="openPaymentModal('\${a.id}')">💳</button>` : ''}
+        ${type !== 'vpn' ? `<button class="btn-icon" title="Платежи" onclick="openPaymentModal('${a.id}')">💳</button>` : ''}
         <button class="btn-icon" title="Редактировать" onclick="openAssetModal('${type}','${a.id}')">✏️</button>
       </td>
     </tr>`;
@@ -853,9 +873,9 @@ function expiryBadge(expires_at) {
   const d = new Date(expires_at);
   const diff = Math.ceil((d - new Date()) / 86400000);
   const str = d.toLocaleDateString('ru');
-  if (diff < 0) return `<span class="expires-over" title="${expires_at}">просрочен ${str}</span>`;
-  if (diff <= 7) return `<span class="expires-soon" title="${expires_at}">⚠️ ${str} (${diff}д)</span>`;
-  if (diff <= 30) return `<span class="expires-soon" title="${expires_at}">${str} (${diff}д)</span>`;
+  if (diff < 0) return `<span class="expires-over" title="${esc(expires_at)}">просрочен ${str}</span>`;
+  if (diff <= 7) return `<span class="expires-soon" title="${esc(expires_at)}">⚠️ ${str} (${diff}д)</span>`;
+  if (diff <= 30) return `<span class="expires-soon" title="${esc(expires_at)}">${str} (${diff}д)</span>`;
   return `<span class="expires-ok">${str}</span>`;
 }
 
@@ -868,8 +888,8 @@ function renderProviders() {
   }
   tbody.innerHTML = providers.map(p => `<tr>
     <td class="td-name">${esc(p.name)}</td>
-    <td>${p.url?`<a href="${esc(p.url)}" target="_blank" style="color:var(--accent)">${esc(p.url)}</a>`:'—'}</td>
-    <td>${p.login_url?`<a href="${esc(p.login_url)}" target="_blank" style="color:var(--text2);font-size:12px">Войти →</a>`:'—'}</td>
+    <td>${p.url?`<a href="${webLink(p.url)}" target="_blank" style="color:var(--accent)">${esc(p.url)}</a>`:'—'}</td>
+    <td>${p.login_url?`<a href="${webLink(p.login_url)}" target="_blank" style="color:var(--text2);font-size:12px">Войти →</a>`:'—'}</td>
     <td style="color:var(--text2);font-size:12px">${esc(p.note||'')}</td>
     <td class="td-actions"><button class="btn-icon" onclick="openProviderModal('${p.id}')">✏️</button></td>
   </tr>`).join('');
@@ -896,7 +916,7 @@ function renderPayments() {
   const totals = {};
   for (const p of allPay) { totals[p.currency] = (totals[p.currency]||0) + p.amount; }
   document.getElementById('pay-stats').innerHTML = Object.entries(totals).map(([c,v]) =>
-    `<div class="stat-card"><div class="label">${c}</div><div class="value" style="font-size:20px">${fmtAmount(v,c)}</div></div>`
+    `<div class="stat-card"><div class="label">${esc(c)}</div><div class="value" style="font-size:20px">${fmtAmount(v,c)}</div></div>`
   ).join('');
 
   const tbody = document.getElementById('tbl-payments');
@@ -916,12 +936,82 @@ function renderPayments() {
 function typeBadge(type) {
   const cls = { server:'badge-server', domain:'badge-domain', cert:'badge-cert', vpn:'badge-vpn', other:'badge-other' }[type]||'badge-other';
   const labels = { server:'Сервер', domain:'Домен', cert:'Сертификат', vpn:'VPN', other:'Прочее' };
-  return `<span class="badge ${cls}">${labels[type]||type}</span>`;
+  return `<span class="badge ${cls}">${esc(labels[type]||type)}</span>`;
 }
 
 // ─── Asset Modal ──────────────────────────────────────────────────────────────
-function openAssetModal(type, id) {
+let assetModalVersion = 0;
+
+function renderLinkedServerSelect(selectedId) {
+  const servers = assets.filter(a => a.type === 'server' && !a.inactive);
+  const select = document.getElementById('f-linked-server');
+  select.innerHTML = '<option value="">— не привязан —</option>' + servers.map(server =>
+    `<option value="${esc(server.id)}">${esc(server.name)}${server.ip ? ' (' + esc(server.ip) + ')' : ''}</option>`
+  ).join('');
+  select.value = servers.some(server => server.id === selectedId) ? selectedId : '';
+}
+
+function resetNewServerForm() {
+  document.getElementById('f-new-server-form').reset();
+  document.getElementById('f-new-server').open = false;
+}
+
+async function addLinkedServer(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
+
+  const name = document.getElementById('f-new-server-name').value.trim();
+  const ip = document.getElementById('f-new-server-ip').value.trim();
+  if (!name || !ip) { toast('Введите название сервера и IP-адрес'); return; }
+
+  const modalVersion = assetModalVersion;
+  const saveButton = document.getElementById('f-save-btn');
+  submit.disabled = true;
+  saveButton.disabled = true;
+  let server;
+  try {
+    server = await api('/api/assets', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'server',
+        name,
+        ip,
+        provider_id: document.getElementById('f-provider').value,
+        monitor_enabled: false,
+      }),
+    });
+  } catch (e) {
+    toast(e.message);
+    return;
+  } finally {
+    submit.disabled = false;
+    saveButton.disabled = false;
+  }
+
+  assets.push(server);
+  if (modalVersion === assetModalVersion) {
+    renderLinkedServerSelect(server.id);
+    resetNewServerForm();
+    document.getElementById('f-linked-server').focus();
+  }
+  stats.totalAssets = assets.filter(asset => !asset.inactive).length;
+  renderDashboard();
+  renderAssets('server');
+  updateNavBadges();
+  toast('Сервер добавлен');
+}
+
+async function openAssetModal(type, id) {
   const asset = id ? assets.find(a => a.id === id) : null;
+  let panelPassword = '';
+  if (type === 'vpn' && asset?.has_panel_pass) {
+    try { panelPassword = await getPanelPassword(id); }
+    catch (e) { toast(e.message); return; }
+  }
+  assetModalVersion++;
+  resetNewServerForm();
   const labels = { server: 'Сервер', domain: 'Домен', cert: 'Сертификат', vpn: 'VPN-сервис', other: 'Прочее' };
   document.getElementById('modal-asset-title').textContent = (asset ? 'Редактировать' : 'Добавить') + ': ' + (labels[type]||type);
   document.getElementById('f-id').value = asset?.id || '';
@@ -933,7 +1023,7 @@ function openAssetModal(type, id) {
   document.getElementById('f-port').value = asset?.monitor_port || 22;
   document.getElementById('f-monitor-enabled').checked = asset ? Boolean(asset.monitor_enabled) : true;
   document.getElementById('f-note').value = asset?.note || '';
-  document.getElementById('f-expires').value = asset?.expires_at ? asset.expires_at.slice(0,16) : '';
+  document.getElementById('f-expires').value = localDateField(asset?.expires_at);
   document.getElementById('f-delete-btn').style.display = asset ? 'inline-flex' : 'none';
 
   // Показываем/скрываем поля мониторинга и VPN
@@ -946,12 +1036,8 @@ function openAssetModal(type, id) {
   if (showVpn) {
     document.getElementById('f-panel-url').value = asset?.panel_url || '';
     document.getElementById('f-panel-login').value = asset?.panel_login || '';
-    document.getElementById('f-panel-pass').value = asset?.panel_pass || '';
-    const selSrv = document.getElementById('f-linked-server');
-    const servers = assets.filter(a => a.type === 'server' && !a.inactive);
-    selSrv.innerHTML = '<option value="">— не привязан —</option>' + servers.map(s =>
-      `<option value="${s.id}" ${asset?.linked_server_id===s.id?'selected':''}>${esc(s.name)} (${esc(s.ip||'')})</option>`
-    ).join('');
+    document.getElementById('f-panel-pass').value = panelPassword;
+    renderLinkedServerSelect(asset?.linked_server_id);
   }
 
   // Провайдеры
@@ -976,10 +1062,11 @@ async function saveAsset() {
     monitor_port: parseInt(document.getElementById('f-port').value) || 22,
     monitor_enabled: document.getElementById('f-monitor-enabled').checked,
     note: document.getElementById('f-note').value.trim(),
-    expires_at: document.getElementById('f-expires').value || '',
+    expires_at: readDateField('f-expires'),
     panel_url: document.getElementById('f-panel-url')?.value?.trim() || '',
     panel_login: document.getElementById('f-panel-login')?.value?.trim() || '',
-    panel_pass: document.getElementById('f-panel-pass')?.value?.trim() || '',
+    panel_pass: document.getElementById('f-type').value === 'vpn'
+      ? document.getElementById('f-panel-pass').value : undefined,
     linked_server_id: document.getElementById('f-linked-server')?.value || '',
   };
   if (!body.name) { toast('Введите название'); return; }
@@ -1038,18 +1125,17 @@ async function deleteProvider() {
 // ─── Payment Modal ────────────────────────────────────────────────────────────
 function openPaymentModal(assetId) {
   const asset = assets.find(a => a.id === assetId);
-  document.getElementById('modal-pay-title').textContent = 'Платежи: ' + (asset?.name || '');
-  document.getElementById('pay-asset-id').value = assetId;
+  if (!asset) { toast('Актив не найден'); return; }
+  document.getElementById('modal-pay-title').textContent = 'Платежи: ' + asset.name;
   document.getElementById('pay-asset-id').value = assetId;
   // Восстанавливаем последние значения для этого актива
   const savedPay = JSON.parse(localStorage.getItem('lastpay_' + assetId) || '{}');
   document.getElementById('pay-amount').value = savedPay.amount || '';
   document.getElementById('pay-currency').value = savedPay.currency || 'RUB';
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-  document.getElementById('pay-date').value = now.toISOString().slice(0,16);
+  document.getElementById('pay-date').value = localDateField(new Date());
   document.getElementById('pay-note').value = '';
   document.getElementById('pay-shift').value = savedPay.shift || '';
+  renderPaymentList(asset);
   document.getElementById('modal-payment').style.display = 'flex';
 }
 
@@ -1073,12 +1159,17 @@ async function addPayment() {
   const body = {
     asset_id: assetId, amount,
     currency: document.getElementById('pay-currency').value,
-    paid_at: document.getElementById('pay-date').value,
+    paid_at: readDateField('pay-date'),
     note: document.getElementById('pay-note').value.trim(),
     shift_months: shift.startsWith('m') ? parseInt(shift.slice(1)) : 0,
     shift_years:  shift.startsWith('y') ? parseInt(shift.slice(1)) : 0,
   };
-  await api('/api/payments', { method: 'POST', body: JSON.stringify(body) });
+  try {
+    await api('/api/payments', { method: 'POST', body: JSON.stringify(body) });
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
   // Сохраняем последние значения для этого актива
   localStorage.setItem('lastpay_' + assetId, JSON.stringify({
     amount: document.getElementById('pay-amount').value,
@@ -1118,37 +1209,44 @@ async function runMonitor() {
   bar.style.width = '0%';
   label.textContent = 'Проверяем серверы...';
 
-  await api('/api/monitor/run', { method: 'POST' });
-
-  const DURATION = 8000;
-  const start = Date.now();
-  const tick = () => {
-    const pct = Math.min(100, ((Date.now() - start) / DURATION) * 100);
-    bar.style.width = pct + '%';
-    if (pct < 100) {
-      requestAnimationFrame(tick);
-    }
-  };
-  requestAnimationFrame(tick);
-
-  await new Promise(r => setTimeout(r, DURATION));
-  bar.style.width = '100%';
-  label.textContent = 'Готово';
-  await load();
-
-  setTimeout(() => {
+  try {
+    await api('/api/monitor/run', { method: 'POST' });
+    await load();
+    bar.style.width = '100%';
+    label.textContent = 'Готово';
+    toast('Проверка завершена');
+  } catch (e) {
+    toast(e.message);
+  } finally {
     wrap.style.display = 'none';
     btn.disabled = false;
     btn.textContent = '▶ Запустить проверку сейчас';
-  }, 1200);
+  }
 }
 
 function exportCsv(type) {
   window.open('/api/export/' + type, '_blank');
 }
 
-function copyText(text) {
-  navigator.clipboard.writeText(text).then(() => toast('Скопировано')).catch(() => {});
+async function copyPanelLogin(id) {
+  const login = assets.find(asset => asset.id === id)?.panel_login;
+  if (login) await copyText(login);
+}
+
+async function getPanelPassword(id) {
+  return (await api('/api/assets/' + encodeURIComponent(id) + '/panel-password')).password;
+}
+
+async function copyPanelPassword(id) {
+  try { await copyText(await getPanelPassword(id)); }
+  catch (e) { toast(e.message); }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Скопировано');
+  } catch { toast('Буфер обмена недоступен'); }
 }
 
 function toggleField(id) {
@@ -1156,14 +1254,15 @@ function toggleField(id) {
   el.type = el.type === 'password' ? 'text' : 'password';
 }
 
-function togglePass(el) {
-  const pass = el.dataset.pass;
-  if (el.textContent === pass) {
+async function togglePass(el, id) {
+  if (el.textContent !== '••••••') {
     el.textContent = '••••••';
-  } else {
-    el.textContent = pass;
-    setTimeout(() => { el.textContent = '••••••'; }, 3000);
+    return;
   }
+  try {
+    el.textContent = await getPanelPassword(id);
+    setTimeout(() => { el.textContent = '••••••'; }, 3000);
+  } catch (e) { toast(e.message); }
 }
 
 async function changePassword() {
@@ -1173,20 +1272,50 @@ async function changePassword() {
   const err = document.getElementById('pass-error');
   err.style.display = 'none';
   if (nw !== conf) { err.textContent = 'Пароли не совпадают'; err.style.display = 'block'; return; }
-  if (nw.length < 6) { err.textContent = 'Минимум 6 символов'; err.style.display = 'block'; return; }
-  const r = await api('/api/password', { method: 'POST', body: JSON.stringify({ current: cur, newPassword: nw }) });
-  if (r.ok) { toast('Пароль изменён'); document.getElementById('pass-current').value = ''; document.getElementById('pass-new').value = ''; document.getElementById('pass-confirm').value = ''; }
-  else { err.textContent = r.error || 'Ошибка'; err.style.display = 'block'; }
+  if (nw.length < 15) { err.textContent = 'Минимум 15 символов'; err.style.display = 'block'; return; }
+  try {
+    await api('/api/password', { method: 'POST', body: JSON.stringify({ current: cur, newPassword: nw }) });
+    for (const id of ['pass-current', 'pass-new', 'pass-confirm', 'login-pass']) document.getElementById(id).value = '';
+    showLogin();
+    toast('Пароль изменён. Войдите снова.');
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  }
 }
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 async function api(url, opts = {}) {
   const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
-  return r.json();
+  let data;
+  try { data = await r.json(); }
+  catch { throw new Error('Сервер вернул неожиданный ответ'); }
+  if (!r.ok) {
+    if (r.status === 401 && url !== '/api/login') showLogin();
+    throw new Error(data.error || `Ошибка HTTP ${r.status}`);
+  }
+  return data;
+}
+
+function localDateField(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function readDateField(id) {
+  const value = document.getElementById(id).value;
+  return value ? new Date(value).toISOString() : '';
 }
 
 function closeModal(name) {
   document.getElementById('modal-' + name).style.display = 'none';
+  if (name === 'asset') {
+    assetModalVersion++;
+    resetNewServerForm();
+    document.getElementById('f-panel-pass').value = '';
+  }
 }
 
 function toast(msg, dur = 2500) {
@@ -1201,9 +1330,16 @@ function esc(str) {
   return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+function webLink(value) {
+  try {
+    const url = new URL(value, location.href);
+    return ['http:', 'https:'].includes(url.protocol) ? esc(url.href) : '#';
+  } catch { return '#'; }
+}
+
 function fmtAmount(val, currency) {
   const digits = currency === 'RUB' ? 2 : (currency === 'USDT' ? 6 : 2);
-  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(Number(val||0)) + ' ' + (currency||'');
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(Number(val||0)) + ' ' + esc(currency);
 }
 
 function fmtDate(str) {

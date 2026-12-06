@@ -70,8 +70,8 @@ export async function handleRecon(ctx) {
     orgEnv = "CENSYS_PLATFORM_ORGID",
   } = ctx;
 
-  ensureSchema(db);
   if (!isAuth(req)) { send(res, 401, { error: "Не авторизован" }); return true; }
+  ensureSchema(db);
 
   const getAsset = (id) => db.prepare(`SELECT * FROM ${assetsTable} WHERE id = ?`).get(id);
 
@@ -102,12 +102,12 @@ export async function handleRecon(ctx) {
   // ── таймлайн ────────────────────────────────────────────────────────────────
   if ((m = p.match(/^\/api\/recon\/([^/]+)\/timeline$/)) && method === "GET") {
     const rows = db.prepare(
-      `SELECT id, scanned_at, model_json FROM recon_snapshots WHERE asset_id = ? ORDER BY id ASC LIMIT 300`
-    ).all(m[1]);
+      `SELECT id, scanned_at, model_json FROM recon_snapshots WHERE asset_id = ? ORDER BY id DESC LIMIT 300`
+    ).all(m[1]).reverse();
     if (!rows.length) { send(res, 200, []); return true; }
     const models = rows.map((r) => ({ id: r.id, at: r.scanned_at, m: JSON.parse(r.model_json) }));
     const tl = [{ at: models[0].at, from_snap: null, to_snap: models[0].id,
-      changes: [{ type: "baseline", sev: "INFO", text: "Первый снимок — базовая точка отсчёта" }] }];
+      changes: [{ type: "baseline", sev: "INFO", text: "Начальный снимок этого периода" }] }];
     for (let i = 1; i < models.length; i++) {
       const ch = diffSnapshots(models[i - 1].m, models[i].m);
       if (ch.length) tl.push({ at: models[i].at, from_snap: models[i - 1].id, to_snap: models[i].id, changes: ch });
